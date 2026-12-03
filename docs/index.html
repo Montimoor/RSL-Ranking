@@ -421,10 +421,14 @@ function renderStale() {
 function renderStats() {
   const i = S.week, d = S.data, rows = S.rows, z = zoneSize(i);
   const up = rows.filter(r => r.rsl > 1).length;
-  const card = (t, v, s) => `<div class="stat"><div class="t">${t}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
+  const card = (t, v, s, u) => `<div class="stat"><div class="t">${t}</div><div class="v">${v}</div><div class="s">${s}</div>${u ? `<div class="s">${u}</div>` : ''}</div>`;
+  // generated kommt als "2026-12-03 04:00 UTC"; angezeigt wird deutsche Zeit.
+  const gen = istHeute(i) ? S.heuteGen : d.generated;
+  const zeit = gen ? 'aktualisiert ' + new Date(gen.replace(' ', 'T').replace(' UTC', 'Z')).toLocaleString('de-DE',
+    {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin'}) + ' Uhr' : '';
   $('#stats').innerHTML =
     card('Stand', weekEnd(i) || d.dates[i], istHeute(i) ? `Tagesschluss · ${esc(d.index)}`
-      : `Wochenschluss · ${d.dates.length - (d.heute >= 0 ? 1 : 0)} Wochen · ${esc(d.index)}`) +
+      : `Wochenschluss · ${d.dates.length - (d.heute >= 0 ? 1 : 0)} Wochen · ${esc(d.index)}`, zeit) +
     card('Aktien', d.totals[i], esc(d.description)) +
     card('Kaufzone', 'Rang 1–' + z, `obere ${Math.round((d.top_pct || .25) * 100)} %`) +
     card('RSL über 1', up, `${Math.round(up / rows.length * 100)} % der Aktien`);
@@ -710,7 +714,7 @@ async function init() {
   try { const p = await loadJSON('data/prices.json'); S.prices = p.prices || null; S.pricesGen = p.generated; }
   catch (e) { S.prices = null; }
   // Ebenso der Stand heute – ohne ihn zeigt die Seite die letzte volle Woche.
-  try { S.heute = (await loadJSON('data/heute.json')).indices || null; }
+  try { const h = await loadJSON('data/heute.json'); S.heute = h.indices || null; S.heuteGen = h.generated; }
   catch (e) { S.heute = null; }
   try { S.manifest = await loadJSON('data/manifest.json'); }
   catch (e) { $('#stats').innerHTML = `<div class="stat" style="grid-column:1/-1"><div class="t neg">Keine Daten gefunden</div><div class="s">${esc(e.message)}</div></div>`; return; }
