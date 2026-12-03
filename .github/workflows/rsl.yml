@@ -7,6 +7,8 @@ on:
     # Montag: volle Rechnung mit neuer Wochenrangliste.
     # Dienstag bis Samstag: Tageskurse und Rangliste "Stand heute" auffrischen.
     # Angefangene Wochen- und Tageskerzen verwirft das Skript selbst, die Uhrzeit ist unkritisch.
+    # Hauptausloeser ist der Oracle-Server (Cron 06:30 deutscher Zeit, workflow_dispatch),
+    # weil GitHub geplante Laeufe oft viele Stunden verspaetet. Dieser Zeitplan ist die Reserve.
     - cron: '23 4 * * 1-6'
   workflow_dispatch:
     inputs:
@@ -46,7 +48,11 @@ jobs:
         run: |
           WAHL="${{ github.event.inputs.modus }}"
           if [ -z "$WAHL" ] || [ "$WAHL" = "auto" ]; then
-            if [ "$(date -u +%u)" = "1" ]; then WAHL="voll"; else WAHL="kurse"; fi
+            # voll, solange es seit Montag dieser Woche noch keine volle Rechnung gab.
+            # So faellt die Wochenrangliste nicht aus, wenn der Montagslauf erst Dienstag startet.
+            MONTAG=$(date -u -d "-$(( $(date -u +%u) - 1 )) days" +%F)
+            LETZTE=$(python -c "import json; print(json.load(open('docs/data/manifest.json'))['generated'][:10])")
+            if [[ "$LETZTE" < "$MONTAG" ]]; then WAHL="voll"; else WAHL="kurse"; fi
           fi
           echo "wahl=$WAHL" >> "$GITHUB_OUTPUT"
           echo "Modus: $WAHL"
