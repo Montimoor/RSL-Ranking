@@ -81,6 +81,41 @@ def nur_fertige_tage(d):
     return d[_tage(d.index) < heute]
 
 
+def nur_volle_tage(d):
+    """Tage am Ende verwerfen, fuer die weniger als die Haelfte der Aktien einen Kurs hat.
+
+    Yahoo legt den neuen Tag schon an, bevor die Kurse da sind (Xetra: bis zum Vormittag
+    des Folgetags). Sonst traegt die Rangliste das neue Datum mit alten Kursen.
+    """
+    voll = d['Close'].notna().mean(axis=1) >= 0.5
+    return d.loc[:voll[voll].index[-1]] if voll.any() else d.iloc[:0]
+
+
+def nachladen(d, tickers, fertig, **kw):
+    """Aktien ohne Kurs am letzten Tag noch einmal laden, nacheinander statt parallel.
+
+    Einzelne Abrufe scheitern im parallelen Download, z. B. an "database is locked".
+    """
+    import yfinance as yf
+    if d.empty:
+        return d
+    letzte = d['Close'].iloc[-1].reindex(tickers)
+    fehlt = list(letzte[letzte.isna()].index)
+    if not fehlt:
+        return d
+    try:
+        neu = yf.download(fehlt, auto_adjust=True, progress=False, threads=False, timeout=90, **kw)
+        neu = fertig(neu).reindex(d.index)
+        da = [t for t in fehlt if pd.notna(neu['Close'][t].iloc[-1])]
+    except Exception as e:
+        print(f"  Nachladen fehlgeschlagen: {e}")
+        return d
+    print(f"  Nachgeladen: {len(da)} von {len(fehlt)}"
+          + (f", weiter ohne Kurs: {', '.join(t for t in fehlt if t not in da)}" if len(da) < len(fehlt) else ""))
+    neu = neu.loc[:, neu.columns.get_level_values(1).isin(da)]
+    return pd.concat([d.loc[:, ~d.columns.get_level_values(1).isin(da)], neu], axis=1)
+
+
 def slug(name):
     s = unicodedata.normalize('NFKD', name).encode('ascii', 'ignore').decode()
     return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
@@ -95,7 +130,8 @@ def download(tickers):
             d = yf.download(tickers, period=HISTORY_PERIOD, interval="1wk", auto_adjust=True,
                             progress=False, threads=True, timeout=90)
             if d is not None and not d.empty:
-                return nur_fertige_wochen(d)
+                return nachladen(nur_fertige_wochen(d), tickers, nur_fertige_wochen,
+                                 period=HISTORY_PERIOD, interval="1wk")
             last = "Leere Antwort von Yahoo."
         except Exception as e:
             last = str(e)
@@ -114,7 +150,8 @@ def download_daily(tickers):
             d = yf.download(tickers, period=DAILY_PERIOD, interval="1d", auto_adjust=True,
                             progress=False, threads=True, timeout=90)
             if d is not None and not d.empty:
-                return nur_fertige_tage(d)
+                return nachladen(nur_volle_tage(nur_fertige_tage(d)), tickers, nur_fertige_tage,
+                                 period=DAILY_PERIOD, interval="1d")
             last = "Leere Antwort von Yahoo."
         except Exception as e:
             last = str(e)
@@ -502,7 +539,7 @@ def tages_rangliste(index_name, close):
     mrsl = None
     s = index_daily(index_name)
     if s is not None and len(s):
-        m, _ = rsl_heute(s.to_frame())
+        m, _ = rsl_heute(s[s.index <= close.index.max()].to_frame())   # gleicher Stand wie die Aktien
         if pd.notna(m.iloc[0]):
             mrsl = round(float(m.iloc[0]), 4)
     return {'date': close.index.max().strftime('%Y-%m-%d'), 'totals': len(ranked),
